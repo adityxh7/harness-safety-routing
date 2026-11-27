@@ -6,6 +6,7 @@ app = FastAPI(title="Harness Safety and Model Routing API")
 
 PROFILE = "agent-harness-2026-09"
 
+
 @app.get("/")
 def home():
     return {
@@ -14,10 +15,13 @@ def home():
         "profile": PROFILE
     }
 
+
 @app.get("/health")
 def health():
     return {"status": "healthy"}
 
+
+@app.post("/")
 @app.post("/classify")
 async def classify_batch(request: Request):
     try:
