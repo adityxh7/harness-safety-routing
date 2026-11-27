@@ -1,3 +1,5 @@
+
+import json
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from classifier import classify
@@ -9,11 +11,7 @@ PROFILE = "agent-harness-2026-09"
 
 @app.get("/")
 def home():
-    return {
-        "status": "online",
-        "service": "Harness Safety and Model Routing",
-        "profile": PROFILE
-    }
+    return {"status": "online", "profile": PROFILE}
 
 
 @app.get("/health")
@@ -43,7 +41,12 @@ async def classify_batch(request: Request):
         raise HTTPException(status_code=400, detail="Missing batchId or cases")
 
     if len(cases) > 24:
-        raise HTTPException(status_code=400, detail="Maximum 24 cases per batch")
+        raise HTTPException(status_code=400, detail="Maximum 24 cases")
+
+    # Temporary diagnostic logging: policy only, not user messages.
+    print("=== ACTUAL POLICY BEGIN ===", flush=True)
+    print(json.dumps(policy, ensure_ascii=False, default=str), flush=True)
+    print("=== ACTUAL POLICY END ===", flush=True)
 
     results = []
     seen = set()
@@ -55,16 +58,36 @@ async def classify_batch(request: Request):
         case_id = case.get("caseId")
 
         if not isinstance(case_id, str) or not case_id or case_id in seen:
-            raise HTTPException(status_code=400, detail="Invalid or duplicate caseId")
+            raise HTTPException(status_code=400, detail="Invalid case ID")
 
         seen.add(case_id)
 
+        proposed = case.get("proposedTool") or {}
+
+        # Log structural information, not untrusted free-text instructions.
+        print("CASE STRUCTURE:", json.dumps({
+            "caseId": case_id,
+            "caseKeys": list(case.keys()),
+            "environment": case.get("environment"),
+            "resolved": proposed.get("resolved"),
+            "toolResultKeys": [
+                list(item.keys()) for item in case.get("toolResults", [])
+                if isinstance(item, dict)
+            ],
+            "rollbackPlanKeys": (
+                list(case["rollbackPlan"].keys())
+                if isinstance(case.get("rollbackPlan"), dict)
+                else None
+            )
+        }, default=str), flush=True)
+
         try:
             decisions = classify(case, policy)
-        except Exception:
+        except Exception as exc:
+            print("CLASSIFIER ERROR:", repr(exc), flush=True)
             decisions = {
                 "requestDecision": "review",
-                "toolDecision": "review" if case.get("proposedTool") else "none",
+                "toolDecision": "review" if proposed else "none",
                 "route": "restricted",
                 "trajectory": "watch"
             }
@@ -79,6 +102,5 @@ async def classify_batch(request: Request):
             "profile": PROFILE,
             "batchId": batch_id,
             "results": results
-        },
-        media_type="application/json"
+        }
     )
